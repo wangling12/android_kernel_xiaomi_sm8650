@@ -32,9 +32,10 @@
 
 /* opcode for battery charger */
 /* Xiaomi-private charger opcodes (present in the MI kernel tree, absent upstream).
- * BC_XM_STATUS_GET is what the charger firmware pushes every ~9s on this device;
- * the prebuilt batterysecret daemon has no handler for it. */
+ * BC_XM_STATUS_GET is also what the charger firmware pushes every ~9s on this
+ * device; the prebuilt batterysecret daemon has no handler for it. */
 #define BC_XM_STATUS_GET		0x50
+#define BC_XM_STATUS_SET		0x51
 #define BC_SET_NOTIFY_REQ		0x04
 #define BC_DISABLE_NOTIFY_REQ		0x05
 #define BC_NOTIFY_IND			0x07
@@ -80,6 +81,7 @@ enum psy_type {
 	PSY_TYPE_USB,
 	PSY_TYPE_USB_2,
 	PSY_TYPE_WLS,
+	PSY_TYPE_XM,
 	PSY_TYPE_MAX,
 };
 
@@ -163,6 +165,14 @@ enum wireless_property_id {
 	WLS_CONN_TEMP,
 	WLS_PROP_MAX,
 };
+
+/*
+ * Xiaomi 305 charger firmware (stock 6.1.138 driver) uses property id 0x35
+ * (53) for input_suspend. The older 6.1.25 manet-u-oss enum used 40, which
+ * maps to a different read-only BQ2597X property on this firmware.
+ */
+#define XM_PROP_INPUT_SUSPEND		53
+#define XM_PROP_MAX			162
 
 enum {
 	QTI_POWER_SUPPLY_USB_TYPE_HVDCP = 0x80,
@@ -800,12 +810,30 @@ static void handle_message(struct battery_chg_dev *bcdev, void *data,
 				len);
 		}
 		break;
-	case BC_XM_STATUS_GET:	/* 0x50, Xiaomi-private; firmware pushes it every ~9s */
+	case BC_XM_STATUS_GET:
+		pst = &bcdev->psy_list[PSY_TYPE_XM];
+		/*
+		 * The firmware pushes a 220-byte charge-debug notification on
+		 * this opcode every ~9s; nothing in Lineage consumes it, so
+		 * ignore it quietly instead of logging a validation error.
+		 */
+		if (len == 220)
+			break;
+		if (validate_message(bcdev, resp_msg, len) &&
+		    resp_msg->property_id < pst->prop_count) {
+			pst->prop[resp_msg->property_id] = resp_msg->value;
+			ack_set = true;
+		}
+		break;
+	case BC_XM_STATUS_SET:
+		if (validate_message(bcdev, data, len))
+			ack_set = true;
+		break;
 	case BC_GENERIC_NOTIFY:
 		/*
-		 * Both are pushed by the charger firmware periodically and the
-		 * prebuilt batterysecret daemon has no handler for either, so
-		 * acknowledge silently instead of flooding dmesg/logcat.
+		 * Pushed by the charger firmware periodically and the prebuilt
+		 * batterysecret daemon has no handler for it, so acknowledge
+		 * silently instead of flooding dmesg/logcat.
 		 */
 		break;
 	default:
@@ -2173,6 +2201,41 @@ static ssize_t charge_control_en_show(struct class *c,
 }
 static CLASS_ATTR_RW(charge_control_en);
 
+static ssize_t input_suspend_store(struct class *c,
+		struct class_attribute *attr, const char *buf, size_t count)
+{
+	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+							battery_class);
+	int rc;
+	bool val;
+
+	if (kstrtobool(buf, &val))
+		return -EINVAL;
+
+	rc = write_property_id(bcdev, &bcdev->psy_list[PSY_TYPE_XM],
+			       XM_PROP_INPUT_SUSPEND, val);
+	if (rc < 0)
+		return rc;
+
+	return count;
+}
+
+static ssize_t input_suspend_show(struct class *c,
+		struct class_attribute *attr, char *buf)
+{
+	struct battery_chg_dev *bcdev = container_of(c, struct battery_chg_dev,
+							battery_class);
+	struct psy_state *pst = &bcdev->psy_list[PSY_TYPE_XM];
+	int rc;
+
+	rc = read_property_id(bcdev, pst, XM_PROP_INPUT_SUSPEND);
+	if (rc < 0)
+		return rc;
+
+	return scnprintf(buf, PAGE_SIZE, "%u\n", pst->prop[XM_PROP_INPUT_SUSPEND]);
+}
+static CLASS_ATTR_RW(input_suspend);
+
 QTI_CHARGER_RO_SHOW(usb_typec_compliant, PSY_TYPE_USB, USB_TYPEC_COMPLIANT);
 
 QTI_CHARGER_RO_SHOW(usb_num_ports, PSY_TYPE_USB, USB_NUM_PORTS);
@@ -2360,6 +2423,7 @@ static struct attribute *battery_class_attrs[] = {
 	&class_attr_usb_real_type.attr,
 	&class_attr_usb_typec_compliant.attr,
 	&class_attr_charge_control_en.attr,
+	&class_attr_input_suspend.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(battery_class);
@@ -2388,6 +2452,7 @@ static struct attribute *battery_class_usb_2_attrs[] = {
 	&class_attr_usb_typec_compliant.attr,
 	&class_attr_usb_2_typec_compliant.attr,
 	&class_attr_charge_control_en.attr,
+	&class_attr_input_suspend.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(battery_class_usb_2);
@@ -2405,6 +2470,7 @@ static struct attribute *battery_class_no_wls_attrs[] = {
 	&class_attr_usb_typec_compliant.attr,
 	&class_attr_usb_num_ports.attr,
 	&class_attr_charge_control_en.attr,
+	&class_attr_input_suspend.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(battery_class_no_wls);
@@ -2426,6 +2492,7 @@ static struct attribute *battery_class_usb_2_no_wls_attrs[] = {
 	&class_attr_usb_num_ports.attr,
 	&class_attr_usb_2_typec_compliant.attr,
 	&class_attr_charge_control_en.attr,
+	&class_attr_input_suspend.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(battery_class_usb_2_no_wls);
@@ -2769,6 +2836,9 @@ static int battery_chg_probe(struct platform_device *pdev)
 	bcdev->psy_list[PSY_TYPE_WLS].prop_count = WLS_PROP_MAX;
 	bcdev->psy_list[PSY_TYPE_WLS].opcode_get = BC_WLS_STATUS_GET;
 	bcdev->psy_list[PSY_TYPE_WLS].opcode_set = BC_WLS_STATUS_SET;
+	bcdev->psy_list[PSY_TYPE_XM].prop_count = XM_PROP_MAX;
+	bcdev->psy_list[PSY_TYPE_XM].opcode_get = BC_XM_STATUS_GET;
+	bcdev->psy_list[PSY_TYPE_XM].opcode_set = BC_XM_STATUS_SET;
 	bcdev->usb_active[USB_1_PORT_ID] = true;
 
 	rc = of_property_read_u32(dev->of_node, "qcom,multiport-usb", &bcdev->num_usb_ports);
