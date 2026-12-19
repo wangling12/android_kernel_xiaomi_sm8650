@@ -260,6 +260,16 @@ config ARCH_PINEAPPLE
 	  chipset. If you do not wish to build a kernel that runs on this
 	  chipset or if you are unsure, say 'N' here.
 
+config MANET_DTB
+	bool "Build only the Xiaomi manet (Redmi K70 Pro) DTBs"
+	depends on ARCH_PINEAPPLE
+	help
+	  Build only the four Pineapple base DTBs and the manet board overlay
+	  that the stock manet firmware ships, instead of every board x base
+	  combination of the whole Pineapple family. Without this the dtb
+	  segment of vendor_boot grows to 471 entries / 230 MB instead of the
+	  4 entries / 2.3 MB the bootloader expects.
+
 config ARCH_NIOBE
         bool "Enable support for Qualcomm Technologies, Inc. Niobe"
         depends on ARCH_QCOM

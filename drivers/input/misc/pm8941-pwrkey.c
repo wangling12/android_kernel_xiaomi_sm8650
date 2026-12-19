@@ -21,6 +21,15 @@
 #include <linux/regmap.h>
 #include <linux/suspend.h>
 
+/*
+ * Callback registration used by the Xiaomi display driver (mi_disp, built as
+ * msm_drm.ko) to be told about power-key events. The vendor 305 kernel exports
+ * this from pm8941-pwrkey.ko; the open MiCode tree does not carry it, so
+ * provide the same global-pointer registration here.
+ */
+typedef int (*mi_display_pwrkey_callback)(int);
+static mi_display_pwrkey_callback mi_display_pwrkey_cb;
+
 #define PON_REV2			0x01
 
 #define PON_SUBTYPE			0x05
@@ -190,6 +199,9 @@ static irqreturn_t pm8941_pwrkey_irq(int irq, void *_data)
 	}
 	pwrkey->last_status = sts;
 
+	if (mi_display_pwrkey_cb)
+		mi_display_pwrkey_cb(!!sts);
+
 	input_report_key(pwrkey->input, pwrkey->code, sts);
 	input_sync(pwrkey->input);
 
@@ -342,6 +354,12 @@ static const struct dev_pm_ops pm8941_pwr_key_pm_ops = {
 	.suspend = pm8941_pwrkey_suspend,
 	.resume = pm8941_pwrkey_resume,
 };
+
+void mi_display_pwrkey_callback_set(mi_display_pwrkey_callback cb)
+{
+	mi_display_pwrkey_cb = cb;
+}
+EXPORT_SYMBOL(mi_display_pwrkey_callback_set);
 
 static int pm8941_pwrkey_probe(struct platform_device *pdev)
 {

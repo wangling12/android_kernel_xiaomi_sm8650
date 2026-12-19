@@ -3487,7 +3487,12 @@ static int spi_geni_probe(struct platform_device *pdev)
 		pm_runtime_use_autosuspend(&pdev->dev);
 	}
 
-	pm_runtime_enable(&pdev->dev);
+	ret = devm_pm_runtime_enable(&pdev->dev);
+	if (ret) {
+		dev_err(&pdev->dev, "failed to enable pm_runtime: %d\n", ret);
+		goto spi_geni_probe_err;
+	}
+
 	if (!geni_mas->is_le_vm) {
 		ret = spi_verify_proto(geni_mas);
 		if (ret)
@@ -3570,7 +3575,6 @@ static int spi_geni_remove(struct platform_device *pdev)
 		"%s failing at geni_icc_disable ret=%d\n", __func__, ret);
 	spi_unregister_master(master);
 	pm_runtime_put_noidle(&pdev->dev);
-	pm_runtime_disable(&pdev->dev);
 
 	if (geni_mas->ipc)
 		ipc_log_context_destroy(geni_mas->ipc);

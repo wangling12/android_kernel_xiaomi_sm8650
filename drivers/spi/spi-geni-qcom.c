@@ -1180,7 +1180,6 @@ static void spi_geni_remove(struct platform_device *pdev)
 	spi_unregister_master(spi);
 
 	free_irq(mas->irq, spi);
-	pm_runtime_disable(&pdev->dev);
 
 	spi_geni_release_dma_chan(mas);
 }

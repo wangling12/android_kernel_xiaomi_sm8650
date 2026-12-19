@@ -368,6 +368,16 @@ config IR_SPI
 	  To compile this driver as a module, choose M here: the module will be
 	  called ir-spi.
 
+config IR_SPI_MI
+	tristate "Xiaomi SPI connected IR LED"
+	depends on SPI
+	depends on OF || COMPILE_TEST
+	help
+	  Say Y if you want to use the Xiaomi IR LED connected through SPI.
+	  Unlike IR_SPI this driver does not use the Linux LIRC framework: it
+	  registers a misc device at /dev/ir_spi with the vendor ioctl/write
+	  interface that consumerir.qcom.so expects.
+
 config IR_STREAMZAP
 	tristate "Streamzap PC Remote IR Receiver"
 	depends on USB

@@ -77,6 +77,12 @@ endif
 # asm-generic/*.h is used by asm/*.h, and should not be included directly
 no-header-test += asm-generic/%
 
+# display/media/msm_sde_rotator.h includes <linux/videodev2.h>, which is itself
+# in no-header-test because it cannot be compiled as standalone C (struct
+# timespec is incomplete outside the kernel). Include the consumer here too,
+# otherwise hdrtest pulls videodev2.h in and fails the same way.
+no-header-test += display/media/msm_sde_rotator.h
+
 always-y := $(patsubst $(obj)/%.h,%.hdrtest, $(shell find $(obj) -name '*.h' 2>/dev/null))
 
 # Include the header twice to detect missing include guard.

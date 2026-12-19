@@ -31,6 +31,10 @@
 #define MSG_TYPE_NOTIFY			2
 
 /* opcode for battery charger */
+/* Xiaomi-private charger opcodes (present in the MI kernel tree, absent upstream).
+ * BC_XM_STATUS_GET is what the charger firmware pushes every ~9s on this device;
+ * the prebuilt batterysecret daemon has no handler for it. */
+#define BC_XM_STATUS_GET		0x50
 #define BC_SET_NOTIFY_REQ		0x04
 #define BC_DISABLE_NOTIFY_REQ		0x05
 #define BC_NOTIFY_IND			0x07
@@ -98,6 +102,13 @@ enum battery_property_id {
 	BATT_CURR_NOW,
 	BATT_CHG_CTRL_LIM,
 	BATT_CHG_CTRL_LIM_MAX,
+		/*
+	 * The Xiaomi SM8650 (manet) charger firmware reports a temperature in
+	 * tenths of a degree through a vendor property. Reading it raw gives a
+	 * value an order of magnitude too large (339.2 C instead of 33.9 C),
+	 * which trips the thermal shutdown path immediately.
+	 */
+	BATT_CONSTANT_CURRENT,
 	BATT_TEMP,
 	BATT_TECHNOLOGY,
 	BATT_CHG_COUNTER,
@@ -317,6 +328,7 @@ static const int battery_prop_map[BATT_PROP_MAX] = {
 	[BATT_CURR_NOW]		= POWER_SUPPLY_PROP_CURRENT_NOW,
 	[BATT_CHG_CTRL_LIM]	= POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT,
 	[BATT_CHG_CTRL_LIM_MAX]	= POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX,
+	[BATT_CONSTANT_CURRENT]	= POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
 	[BATT_TEMP]		= POWER_SUPPLY_PROP_TEMP,
 	[BATT_TECHNOLOGY]	= POWER_SUPPLY_PROP_TECHNOLOGY,
 	[BATT_CHG_COUNTER]	= POWER_SUPPLY_PROP_CHARGE_COUNTER,
@@ -787,6 +799,14 @@ static void handle_message(struct battery_chg_dev *bcdev, void *data,
 			pr_err("Incorrect response length %zu for wls_fw_get_version\n",
 				len);
 		}
+		break;
+	case BC_XM_STATUS_GET:	/* 0x50, Xiaomi-private; firmware pushes it every ~9s */
+	case BC_GENERIC_NOTIFY:
+		/*
+		 * Both are pushed by the charger firmware periodically and the
+		 * prebuilt batterysecret daemon has no handler for either, so
+		 * acknowledge silently instead of flooding dmesg/logcat.
+		 */
 		break;
 	default:
 		pr_err("Unknown opcode: %u\n", resp_msg->hdr.opcode);
@@ -2482,7 +2502,7 @@ static int battery_chg_parse_dt(struct battery_chg_dev *bcdev)
 	} else {
 		bcdev->thermal_fcc_step = 0;
 		len = rc;
-		prev = pst->prop[BATT_CHG_CTRL_LIM_MAX];
+		prev = U32_MAX;
 
 		for (i = 0; i < len; i++) {
 			rc = of_property_read_u32_index(node, "qcom,thermal-mitigation",
